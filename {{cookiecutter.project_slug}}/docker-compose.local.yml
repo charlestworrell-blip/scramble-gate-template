@@ -1,0 +1,28 @@
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local:2.5.4
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports:
+      - "8000:8000"
+
+  web:
+    build: ./django_app
+    ports:
+      - "8080:8080"
+    environment:
+      DJANGO_DEBUG: "true"
+      DJANGO_ALLOWED_HOSTS: "*"
+      ALLOWED_ORIGIN: "*"
+      AWS_REGION: "us-east-1"
+      AWS_ACCESS_KEY_ID: "local"
+      AWS_SECRET_ACCESS_KEY: "local"
+      DYNAMODB_ENDPOINT_URL: "http://dynamodb-local:8000"
+      GATE_STATE_TABLE_NAME: "scramble-gate-state"
+      CONTENT_TABLE_NAME: "scramble-gate-content"
+      RATE_LIMIT_MAX_REQUESTS: "5"
+      RATE_LIMIT_WINDOW_SECONDS: "60"
+      # Cloudflare's public Turnstile test secret key — always returns
+      # success. Fine for local testing, must be a real secret in prod.
+      TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA"
+    depends_on:
+      - dynamodb-local

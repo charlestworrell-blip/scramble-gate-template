@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# CDK
+cdk.out/
+cdk.context.json
+
+# Cookiecutter test output, if generated in-place
+test-generated/

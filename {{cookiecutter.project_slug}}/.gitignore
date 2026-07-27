@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# CDK
+infra/cdk.out/
+infra/cdk.context.json
+
+# Node (portable runtime downloaded for local CDK validation)
+.tools/
+
+# Django
+*.sqlite3

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ cookiecutter.project_name }}</title>
+<style>
+  body { font-family: Georgia, serif; max-width: 640px; margin: 60px auto; padding: 0 20px; line-height: 1.6; color: #1a1a1a; background: #fff; }
+  #content { font-size: 18px; min-height: 3em; }
+  #turnstile-container { margin: 20px 0; }
+  .status { font-family: -apple-system, sans-serif; font-size: 13px; color: #666; }
+  .obf-line { display: flex; flex-wrap: wrap; }
+  .obf-word { display: inline-flex; flex-wrap: nowrap; }
+  .honeypot { position: absolute; left: -9999px; top: -9999px; width: 1px; height: 1px; overflow: hidden; }
+</style>
+</head>
+<body>
+
+<h1>{{ cookiecutter.site_heading }}</h1>
+<div id="content"></div>
+<div id="turnstile-container"></div>
+<div class="status" id="status">checking…</div>
+<a href="#" id="honeypot-link" class="honeypot" tabindex="-1" aria-hidden="true">preview the full report</a>
+
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<script>
+(function () {
+  // --- Configuration -----------------------------------------------------
+  // In production, this page and /gate/* are served from the same
+  // CloudFront distribution, so relative paths just work — no CORS needed.
+  // For local testing against `docker compose -f docker-compose.local.yml`,
+  // override via ?api=http://localhost:8080 in the URL.
+  const params = new URLSearchParams(location.search);
+  const API_BASE = params.get("api") || "";
+
+  // Real Turnstile sitekey for the "Scrambler" widget — public value, safe
+  // to ship in client-side HTML. ?sitekey=... in the URL still overrides it,
+  // useful for testing against Cloudflare's public test keys locally.
+  const TURNSTILE_SITE_KEY = params.get("sitekey") || "{{ cookiecutter.turnstile_site_key }}";
+
+  const DECOY_TEXT = "{{ cookiecutter.decoy_text }}";
+
+  // --- DOM-scramble cipher (same technique as the artifact) --------------
+
+  function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  function buildWord(word) {
+    const wrap = document.createElement("span");
+    wrap.className = "obf-word";
+    const chars = Array.from(word);
+    const spans = chars.map((ch, i) => {
+      const s = document.createElement("span");
+      s.textContent = ch;
+      s.style.order = i;
+      return s;
+    });
+    shuffle(spans.map((_, i) => i)).forEach((i) => wrap.appendChild(spans[i]));
+    return wrap;
+  }
+
+  function buildObfuscated(text) {
+    const container = document.createElement("span");
+    container.setAttribute("role", "text");
+    container.setAttribute("aria-label", text);
+    text.split("\n").forEach((line, li, lines) => {
+      const lineEl = document.createElement("span");
+      lineEl.className = "obf-line";
+      const tokens = line.split(/(\s+)/).filter((t) => t.length > 0);
+      const nodes = tokens.map((tok, i) => {
+        const node = /^\s+$/.test(tok)
+          ? Object.assign(document.createElement("span"), { textContent: tok })
+          : buildWord(tok);
+        node.style.order = i;
+        if (/^\s+$/.test(tok)) node.style.whiteSpace = "pre";
+        node.setAttribute("aria-hidden", "true");
+        return node;
+      });
+      shuffle(nodes.map((_, i) => i)).forEach((i) => lineEl.appendChild(nodes[i]));
+      container.appendChild(lineEl);
+      if (li < lines.length - 1) container.appendChild(document.createElement("br"));
+    });
+    return container;
+  }
+
+  function renderContent(text, marker) {
+    const el = document.getElementById("content");
+    el.innerHTML = "";
+    el.appendChild(buildObfuscated(text));
+    if (marker) {
+      // Deliberately NOT run through buildObfuscated — that per-character
+      // shuffle would scramble the marker's bit order into garbage. This
+      // is a separate, untouched span so the invisible characters stay in
+      // the exact sequence the backend encoded them in.
+      const markerSpan = document.createElement("span");
+      markerSpan.setAttribute("aria-hidden", "true");
+      markerSpan.textContent = marker;
+      el.appendChild(markerSpan);
+    }
+  }
+
+  function setStatus(text) {
+    document.getElementById("status").textContent = text;
+  }
+
+  // --- Client-side pre-filter (cheap, run before ever bothering with a
+  // real challenge or an API call — see the artifact for the full writeup
+  // of what each check does and doesn't catch) ---------------------------
+
+  let condemned = false;
+  let preFilterPassed = false;
+
+  function wirePreFilter(onSettled) {
+    const honeypot = document.getElementById("honeypot-link");
+    const trip = (e) => {
+      if (e && e.preventDefault) e.preventDefault();
+      condemned = true;
+      setStatus("automation signal detected");
+    };
+    honeypot.addEventListener("click", trip);
+    honeypot.addEventListener("focus", trip);
+
+    let interacted = false;
+    const events = ["mousemove", "touchstart", "keydown", "scroll", "pointerdown"];
+    function onInteract() {
+      if (interacted) return;
+      interacted = true;
+      events.forEach((ev) => window.removeEventListener(ev, onInteract));
+      finish();
+    }
+    events.forEach((ev) => window.addEventListener(ev, onInteract, { passive: true }));
+    const timer = setTimeout(finish, 3500);
+
+    let settled = false;
+    function finish() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      preFilterPassed = interacted && !condemned;
+      onSettled();
+    }
+  }
+
+  // --- Turnstile + gate API -----------------------------------------------
+
+  window.onTurnstileSuccess = function (turnstileToken) {
+    setStatus("verifying…");
+    fetch(API_BASE + "/gate/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turnstile_token: turnstileToken }),
+    })
+      .then((r) => r.json().then((body) => ({ ok: r.ok, body })))
+      .then(({ ok, body }) => {
+        if (!ok) throw new Error(body.error || "verify_failed");
+        return fetch(API_BASE + "/gate/reveal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reveal_token: body.reveal_token }),
+        });
+      })
+      .then((r) => r.json().then((body) => ({ ok: r.ok, body })))
+      .then(({ ok, body }) => {
+        if (!ok) throw new Error(body.error || "reveal_failed");
+        renderContent(body.content, body.marker);
+        setStatus("verified — showing real content");
+        document.getElementById("turnstile-container").style.display = "none";
+      })
+      .catch((err) => {
+        setStatus("verification failed (" + err.message + ") — showing preview only");
+      });
+  };
+
+  function showChallenge() {
+    setStatus("waiting for verification…");
+    const el = document.getElementById("turnstile-container");
+    const render = () => {
+      if (!window.turnstile) return setTimeout(render, 100);
+      window.turnstile.render(el, {
+        sitekey: TURNSTILE_SITE_KEY,
+        callback: window.onTurnstileSuccess,
+      });
+    };
+    render();
+  }
+
+  // --- Boot ----------------------------------------------------------------
+
+  renderContent(DECOY_TEXT);
+  wirePreFilter(() => {
+    if (condemned) {
+      setStatus("automation confirmed — preview only");
+      return;
+    }
+    if (!preFilterPassed) {
+      setStatus("preview only");
+      return;
+    }
+    showChallenge();
+  });
+})();
+</script>
+</body>
+</html>

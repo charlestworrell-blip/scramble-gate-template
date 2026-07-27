@@ -1,0 +1,9 @@
+{
+  "project_name": "My Protected Site",
+  "project_slug": "{{ cookiecutter.project_name.lower().replace(' ', '-').replace('_', '-') }}",
+  "stack_name": "{{ cookiecutter.project_name.title().replace(' ', '').replace('-', '').replace('_', '') }}GateStack",
+  "site_heading": "Editorial notice",
+  "decoy_text": "This preview is limited. Verify you're human to view the full passage.",
+  "turnstile_site_key": "1x00000000000000000000AA",
+  "allowed_origin": "*"
+}
